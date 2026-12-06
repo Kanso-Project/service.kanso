@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-    Otaku Shared Service Leaf #7 - Atomic VFS Writes & SWIG Artwork Sanitization
+    Kanso Shared Service Leaf #7 - Atomic VFS Writes & SWIG Artwork Sanitization
     ZERO imports from plugin.video.kanso (resources.*) and ZERO 3rd-party packages.
 """
 

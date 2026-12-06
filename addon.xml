@@ -19,7 +19,7 @@
     <source>https://github.com/Kanso-Project/service.kanso</source>
     <assets>
       <icon>icon.png</icon>
-      <fanart>fanart.jpg</fanart>
+      <fanart>fanart.png</fanart>
       <clearlogo>logo.png</clearlogo>
       <poster>poster.png</poster>
     </assets>

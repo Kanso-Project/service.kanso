@@ -303,7 +303,7 @@ msgid "Wipe Addon Data"
 msgstr ""
 
 msgctxt "#30075"
-msgid "WARNING: Irreversibly deletes all settings, databases, watch history, and account credentials, returning Otaku to factory state."
+msgid "WARNING: Irreversibly deletes all settings, databases, watch history, and account credentials, returning Kanso to factory state."
 msgstr ""
 
 msgctxt "#30076"

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-    Otaku Shared Service Leaf #10 - Offline Mappings, Correlated Metadata & Dub Index Sync
+    Kanso Shared Service Leaf #10 - Offline Mappings, Correlated Metadata & Dub Index Sync
     ZERO imports from plugin.video.kanso (resources.*) and ZERO 3rd-party packages.
 
     Operates cleanly in standalone daemon mode via kanso_service.{http_client, safe_json,
