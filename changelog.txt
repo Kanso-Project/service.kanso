@@ -1,4 +1,4 @@
-Changelog v1.0.0.3 (2026-12-06):
+Changelog v1.0.0.piers.3 (2026-12-06):
 - Extended kanso_service.settings_proxy.SettingsRouter to 4-way routing covering service.scraper.kanso (SCRAPER_SETTING_IDS + scraper settings epoch cache invalidation).
 - Added idempotent one-time kanso_service.migration.migrate_scraper_settings() invoked at startup alongside subtitle migration.
 
