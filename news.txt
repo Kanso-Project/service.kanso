@@ -1,0 +1,7 @@
+========================
+[B]SERVICE KANSO v1.0.0[/B]
+Initial Kanso Release
+========================
+
+v1.0.0 Highlights:
+  * Standalone service.kanso + kanso_service module with zero-plugin leaf isolation, refcounted SQLite pool, and database.anime.kanso sync

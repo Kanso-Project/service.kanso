@@ -1,0 +1,12 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  release:
+    uses: Kanso-Project/.github/.github/workflows/reusable-kodi-release.yml@main
+    with:
+      addon_id: service.kanso
+      display_name: Kanso Background Service
+    secrets:
+      KANSO_REPO_TOKEN: ${{ secrets.KANSO_REPO_TOKEN }}

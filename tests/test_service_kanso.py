@@ -1,0 +1,57 @@
+"""Hermetic unit and AST boundary tests for service.kanso."""
+
+import ast
+import os
+import sqlite3
+import unittest
+import xml.etree.ElementTree as ET
+
+import conftest  # noqa: F401
+from kanso_service import metrics, sqlite_pool, sync
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+LEAF_MODULES = (
+    'migration.py', 'metrics.py', 'safe_json.py', 'connectivity.py',
+    'circuit_breaker.py', 'sqlite_pool.py', 'vfs.py',
+    'settings_proxy.py', 'http_client.py', 'sync.py',
+)
+
+
+class TestServiceKanso(unittest.TestCase):
+    def test_addon_xml_has_zero_plugin_reverse_imports(self):
+        root = ET.parse(os.path.join(REPO_ROOT, 'addon.xml')).getroot()
+        self.assertEqual(root.attrib.get('id'), 'service.kanso')
+        self.assertEqual(root.attrib.get('version'), '1.0.0')
+        imports = {el.attrib.get('addon') for el in root.findall('./requires/import')}
+        self.assertNotIn('plugin.video.kanso', imports)
+        self.assertNotIn('context.kanso', imports)
+        self.assertNotIn('service.subtitles.kanso', imports)
+
+    def test_leaf_modules_have_zero_plugin_imports(self):
+        pkg_dir = os.path.join(REPO_ROOT, 'resources', 'lib', 'kanso_service')
+        for fn in LEAF_MODULES:
+            path = os.path.join(pkg_dir, fn)
+            self.assertTrue(os.path.isfile(path), fn)
+            with open(path, 'r', encoding='utf-8') as f:
+                tree = ast.parse(f.read(), filename=path)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertFalse(alias.name.startswith('resources'), f"{fn}: {alias.name}")
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    self.assertFalse(node.module.startswith('resources'), f"{fn}: {node.module}")
+
+    def test_metrics_and_sync_urls_use_kanso_branding(self):
+        line = metrics.format_metric_line('route', route='tv_shows', total_ms=42, ok=True)
+        self.assertTrue(line.startswith('KANSO_METRIC event=route'))
+        self.assertIn('Kanso-Project/database.anime.kanso', sync.MAPPINGS_XZ_URL)
+        self.assertIn('Kanso-Project/database.anime.kanso', sync.METADATA_XZ_URL)
+
+    def test_sqlite_pool_deferred_close_refcounting(self):
+        conn = sqlite3.connect(':memory:')
+        sqlite_pool.acquire_connection(conn)
+        sqlite_pool._close_or_defer(conn)
+        self.assertEqual(conn.execute('SELECT 1').fetchone()[0], 1)
+        sqlite_pool.release_connection(conn)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute('SELECT 1')
