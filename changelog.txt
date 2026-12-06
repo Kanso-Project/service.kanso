@@ -1,0 +1,5 @@
+Changelog v1.0.0.piers.1 (2026-12-05):
+- Initial Kanso-Project release (service.kanso + kanso_service shared module):
+  - Extracted into standalone repository as standalone service.kanso.
+  - Rebranded package to kanso_service, IPC keys to kanso.*, metrics to KANSO_METRIC, and DB sync to Kanso-Project/database.anime.kanso.
+  - Preserves 10 zero-plugin leaf modules, refcounted SQLite deferred-close pooling, 62 service settings, and Kodi 20/21/22 SWIG teardown safety.
