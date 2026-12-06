@@ -1,4 +1,4 @@
-Changelog v1.0.0 (2026-12-05):
+Changelog v1.0.0+piers.1 (2026-12-05):
 - Initial Kanso-Project release (service.kanso + kanso_service shared module):
   - Extracted into standalone repository from Otaku-RPDev service.otaku.rpdev v1.3.6.
   - Rebranded package to kanso_service, IPC keys to kanso.*, metrics to KANSO_METRIC, and DB sync to Kanso-Project/database.anime.kanso.
