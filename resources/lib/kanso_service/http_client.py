@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-    Otaku Shared Service Leaf #9 - Pure-Python HTTP Transport Core
+    Kanso Shared Service Leaf #9 - Pure-Python HTTP Transport Core
     ZERO imports from plugin.video.kanso (resources.*) and ZERO 3rd-party packages.
 
     Provides keep-alive opener/session pooling, PROTOCOL_TLS_CLIENT SSL contexts,

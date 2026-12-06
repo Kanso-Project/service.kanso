@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Defensive JSON decoding helpers shared across Otaku-RPDev add-ons (zero plugin dependencies)."""
+"""Defensive JSON decoding helpers shared across Kanso-Project add-ons (zero plugin dependencies)."""
 
 import json
 
