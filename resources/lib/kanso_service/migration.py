@@ -20,9 +20,11 @@ from kanso_service import metrics
 
 SERVICE_ADDON_ID = 'service.kanso'
 SUBTITLE_ADDON_ID = 'service.subtitles.kanso'
+SCRAPER_ADDON_ID = 'service.scraper.kanso'
 PLUGIN_ADDON_ID = 'plugin.video.kanso'
 MIGRATION_MARKER_ID = 'service.migrated_from_plugin_v1'
 SUBTITLE_MIGRATION_MARKER_ID = 'subtitles.migrated_from_plugin_v1'
+SCRAPER_MIGRATION_MARKER_ID = 'scraper.migrated_from_plugin_v1'
 
 # Canonical map of all 30 non-action value settings owned by service.kanso:
 # setting_id -> (kodi_type, canonical_default_str)
@@ -91,6 +93,48 @@ SUBTITLE_SETTING_SPECS = {
     'subtitles.provider.jimaku': ('boolean', 'true'),
     'subtitles.jimaku.apikey': ('string', ''),
     'subtitles.provider.animetosho': ('boolean', 'true'),
+}
+
+# Canonical map of all 24 non-action value settings owned by service.scraper.kanso:
+# setting_id -> (kodi_type, canonical_default_str)
+SCRAPER_SETTING_SPECS = {
+    # Category 1: Torrent Providers
+    'provider.nyaa': ('boolean', 'true'),
+    'provider.nyaaalt': ('boolean', 'false'),
+    'provider.animetosho': ('boolean', 'true'),
+    'provider.animetoshoalt': ('boolean', 'false'),
+    'animetosho.paging': ('integer', '1'),
+    'provider.nekobt': ('boolean', 'false'),
+    'provider.torrentio': ('boolean', 'true'),
+    'torrentio.config': (
+        'string',
+        'yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl,'
+        'horriblesubs,nyaasi,tokyotosho,anidex,rutor,rutracker,comando,bludv,'
+        'torrent9,mejortorrent,wolfmax4k,cinecalidad',
+    ),
+    'provider.bitsearch': ('boolean', 'true'),
+    'provider.piratebay': ('boolean', 'true'),
+    # Category 2: Embed Providers
+    'embed.config': (
+        'string',
+        'ayame,doodstream,filelions,filemoon,hd-1,hd-2,hd-3,iga,kwik,megacloud,'
+        'megaf,moonf,mp4upload,mp4u,mycloud,noads,noadsalt,ryu,swish,streamtape,'
+        'streamwish,t-cloud,vidcdn,vidhide,vidplay,vidsrc,vidstream,volt,yourupload,zto',
+    ),
+    'provider.anikoto': ('boolean', 'true'),
+    'provider.animepahe': ('boolean', 'true'),
+    'provider.animepahealt': ('boolean', 'false'),
+    'provider.gogo': ('boolean', 'true'),
+    'provider.gogoalt': ('boolean', 'false'),
+    'provider.hianime': ('boolean', 'true'),
+    'provider.watchnixtoons2': ('boolean', 'true'),
+    'embed.umbrella_direct_passthrough': ('boolean', 'false'),
+    # Category 3: External API & Internal Marker
+    'http.enabled': ('boolean', 'false'),
+    'http.host': ('string', '127.0.0.1'),
+    'http.port': ('integer', '5124'),
+    'debug.enabled': ('boolean', 'false'),
+    'scraper.migrated_from_plugin_v1': ('boolean', 'false'),
 }
 
 
@@ -369,4 +413,127 @@ def migrate_subtitle_settings(plugin_settings_xml=None, subtitle_addon=None, sub
     finally:
         sub_settings = None
         if subtitle_addon is None:
+            addon = None
+
+
+def _scraper_addon_supports_settings_split(scraper_addon_path=None, scraper_addon=None):
+    """Verify on disk that service.scraper.kanso declares scraper.migrated_from_plugin_v1."""
+    scr_path = scraper_addon_path
+    if not scr_path and scraper_addon is not None:
+        try:
+            raw_path = scraper_addon.getAddonInfo('path')
+            if raw_path:
+                scr_path = xbmcvfs.translatePath(raw_path)
+        except Exception:
+            scr_path = None
+    if not scr_path and is_addon_registered(SCRAPER_ADDON_ID):
+        tmp_addon = None
+        try:
+            tmp_addon = xbmcaddon.Addon(SCRAPER_ADDON_ID)
+            raw_path = tmp_addon.getAddonInfo('path')
+            if raw_path:
+                scr_path = xbmcvfs.translatePath(raw_path)
+        except Exception:
+            scr_path = None
+        finally:
+            tmp_addon = None
+    if not scr_path:
+        try:
+            scr_path = xbmcvfs.translatePath(f'special://home/addons/{SCRAPER_ADDON_ID}/')
+        except Exception:
+            scr_path = None
+    if not scr_path:
+        return False
+    settings_xml = os.path.join(scr_path, 'resources', 'settings.xml')
+    if not os.path.isfile(settings_xml):
+        return False
+    try:
+        root = ET.parse(settings_xml).getroot()
+        return any((e.get('id') or '').strip() == SCRAPER_MIGRATION_MARKER_ID for e in root.iter('setting'))
+    except Exception:
+        return False
+
+
+def migrate_scraper_settings(plugin_settings_xml=None, scraper_addon=None, scraper_addon_path=None):
+    """Copy non-default moved provider settings from plugin.video.kanso/settings.xml into service.scraper.kanso."""
+    if scraper_addon is None and not is_addon_registered(SCRAPER_ADDON_ID):
+        _log(f'migration: {SCRAPER_ADDON_ID} not yet registered in AddonManager; deferring migration', xbmc.LOGINFO)
+        return 0
+    addon = None
+    scr_settings = None
+    try:
+        try:
+            addon = scraper_addon if scraper_addon is not None else xbmcaddon.Addon(SCRAPER_ADDON_ID)
+        except Exception as e:
+            _log(f'migration: Unable to open {SCRAPER_ADDON_ID}: {e}', xbmc.LOGWARNING)
+            return 0
+
+        if not _scraper_addon_supports_settings_split(scraper_addon_path=scraper_addon_path, scraper_addon=addon):
+            _log(f'migration: {SCRAPER_ADDON_ID} schema not ready on disk; deferring scraper migration', xbmc.LOGWARNING)
+            return 0
+
+        try:
+            scr_settings = addon.getSettings()
+        except Exception as e:
+            _log(f'migration: Unable to open {SCRAPER_ADDON_ID} settings: {e}', xbmc.LOGWARNING)
+            return 0
+
+        try:
+            if scr_settings.getBool(SCRAPER_MIGRATION_MARKER_ID):
+                return 0
+        except Exception:
+            pass
+
+        if not plugin_settings_xml:
+            try:
+                profile_dir = xbmcvfs.translatePath(f'special://profile/addon_data/{PLUGIN_ADDON_ID}/')
+                plugin_settings_xml = os.path.join(profile_dir, 'settings.xml')
+            except Exception as e:
+                _log(f'migration: Failed to resolve plugin profile path for scraper migration: {e}', xbmc.LOGWARNING)
+                return 0
+
+        if not plugin_settings_xml or not os.path.exists(plugin_settings_xml):
+            try:
+                scr_settings.setBool(SCRAPER_MIGRATION_MARKER_ID, True)
+            except Exception:
+                pass
+            _log('migration: Fresh install (no plugin settings.xml); marked scraper settings migrated')
+            return 0
+
+        try:
+            tree = ET.parse(plugin_settings_xml)
+            root = tree.getroot()
+        except Exception as e:
+            _log(f'migration: Failed to parse {plugin_settings_xml} for scraper migration: {e}', xbmc.LOGWARNING)
+            return 0
+
+        migrated = 0
+        for elem in root.iter('setting'):
+            sid = (elem.get('id') or '').strip()
+            if not sid or sid == SCRAPER_MIGRATION_MARKER_ID or sid not in SCRAPER_SETTING_SPECS:
+                continue
+            if str(elem.get('default') or '').strip().lower() == 'true':
+                continue
+            raw_val = _extract_raw_value(elem)
+            stype, default_val = SCRAPER_SETTING_SPECS[sid]
+            if raw_val == '' and default_val == '':
+                continue
+            if stype in ('boolean', 'integer', 'number') and raw_val.strip() == '':
+                continue
+            try:
+                if _write_typed(scr_settings, sid, stype, raw_val):
+                    migrated += 1
+            except Exception as e:
+                _log(f'migration: Failed migrating scraper setting {sid}: {e}', xbmc.LOGWARNING)
+
+        try:
+            scr_settings.setBool(SCRAPER_MIGRATION_MARKER_ID, True)
+        except Exception as e:
+            _log(f'migration: Failed setting {SCRAPER_MIGRATION_MARKER_ID}: {e}', xbmc.LOGWARNING)
+
+        _log(metrics.format_metric_line('scraper_settings_migrated', count=migrated))
+        return migrated
+    finally:
+        scr_settings = None
+        if scraper_addon is None:
             addon = None

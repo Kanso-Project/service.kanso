@@ -155,6 +155,7 @@ def run_service_loop(monitor=None, max_wait_s=30.0):
     # 1. Self-contained pre-prune settings migration (zero plugin imports)
     migration.migrate_service_settings()
     migration.migrate_subtitle_settings()
+    migration.migrate_scraper_settings()
 
     # 2. Bounded readiness wait before adding plugin to sys.path
     plugin_path = _wait_for_compatible_plugin(mon, max_wait_s=max_wait_s)
@@ -174,8 +175,9 @@ def run_service_loop(monitor=None, max_wait_s=30.0):
         gc.collect()
         return False
 
-    # Re-run idempotent subtitle migration once companion add-ons are registered after upgrade
+    # Re-run idempotent subtitle & scraper migrations once companion add-ons are registered after upgrade
     migration.migrate_subtitle_settings()
+    migration.migrate_scraper_settings()
 
     imported = _import_plugin_modules(mon, max_wait_s=min(15.0, float(max_wait_s)))
     if not imported:

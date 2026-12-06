@@ -1,7 +1,9 @@
 ========================
 [B]SERVICE KANSO v1.0.0[/B]
-Initial Kanso Release
+4-Way Scraper Settings Router
 ========================
 
-v1.0.0 Highlights:
-  * Standalone service.kanso + kanso_service module with zero-plugin leaf isolation, refcounted SQLite pool, and database.anime.kanso sync
+Highlights:
+  * Extended SettingsRouter to 4-way routing (plugin + service + subtitles + service.scraper.kanso) with epoch cache invalidation.
+  * Added idempotent one-time migrate_scraper_settings() migration from plugin.video.kanso into service.scraper.kanso.
+  * Standalone service.kanso + kanso_service module with zero-plugin leaf isolation, refcounted SQLite pool, and database.anime.kanso sync.

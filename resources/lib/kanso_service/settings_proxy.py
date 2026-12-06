@@ -28,13 +28,18 @@ SERVICE_NATIVE_SETTING_IDS = frozenset({
 SUBTITLE_NATIVE_SETTING_IDS = frozenset({
     migration.SUBTITLE_MIGRATION_MARKER_ID,
 })
+SCRAPER_NATIVE_SETTING_IDS = frozenset({
+    migration.SCRAPER_MIGRATION_MARKER_ID,
+})
 
 SERVICE_SETTING_IDS = frozenset(migration.SERVICE_SETTING_SPECS) | SERVICE_NATIVE_SETTING_IDS
 SUBTITLE_SETTING_IDS = frozenset(migration.SUBTITLE_SETTING_SPECS) | SUBTITLE_NATIVE_SETTING_IDS
+SCRAPER_SETTING_IDS = frozenset(migration.SCRAPER_SETTING_SPECS) | SCRAPER_NATIVE_SETTING_IDS
 
 _UNSET_STAT = object()
 _SERVICE_SETTINGS_EPOCH_PROP = 'kanso.service_settings_epoch'
 _SUBTITLE_SETTINGS_EPOCH_PROP = 'kanso.subtitle_settings_epoch'
+_SCRAPER_SETTINGS_EPOCH_PROP = 'kanso.scraper_settings_epoch'
 _CACHE_PREFIXES = ('s_', 'gs_', 'b_', 'i_', 'n_', 'sl_', 'bl_', 'il_', 'nl_')
 
 
@@ -393,17 +398,21 @@ class SettingsRouter:
         addon_id=migration.PLUGIN_ADDON_ID,
         service_addon_id=migration.SERVICE_ADDON_ID,
         subtitle_addon_id=migration.SUBTITLE_ADDON_ID,
+        scraper_addon_id=migration.SCRAPER_ADDON_ID,
     ):
         self._state_host = state_host
         self.ADDON_ID = addon_id
         self.SERVICE_ADDON_ID = service_addon_id
         self.SUBTITLE_ADDON_ID = subtitle_addon_id
+        self.SCRAPER_ADDON_ID = scraper_addon_id
         self.SERVICE_SETTING_IDS = SERVICE_SETTING_IDS
         self.SUBTITLE_SETTING_IDS = SUBTITLE_SETTING_IDS
+        self.SCRAPER_SETTING_IDS = SCRAPER_SETTING_IDS
         self.homeWindow = _WindowProxy(10000)
         self.settings = _SettingsProxy(addon_id)
         self.service_settings = _SettingsProxy(service_addon_id)
         self.subtitle_settings = _SettingsProxy(subtitle_addon_id)
+        self.scraper_settings = _SettingsProxy(scraper_addon_id)
         self.xbmcvfs = xbmcvfs
         self._settings_cache = {}
         self._artwork_cache = {}
@@ -411,6 +420,9 @@ class SettingsRouter:
         self._last_subtitle_settings_epoch = ''
         self._last_subtitle_settings_stat = _UNSET_STAT
         self._last_subtitle_stat_check_ts = 0.0
+        self._last_scraper_settings_epoch = ''
+        self._last_scraper_settings_stat = _UNSET_STAT
+        self._last_scraper_stat_check_ts = 0.0
 
     def _host_get(self, name):
         host = self._state_host
@@ -438,6 +450,8 @@ class SettingsRouter:
             return self._host_get('service_settings'), self._host_get('SERVICE_ADDON_ID')
         if key in self._host_get('SUBTITLE_SETTING_IDS'):
             return self._host_get('subtitle_settings'), self._host_get('SUBTITLE_ADDON_ID')
+        if key in self._host_get('SCRAPER_SETTING_IDS'):
+            return self._host_get('scraper_settings'), self._host_get('SCRAPER_ADDON_ID')
         return self._host_get('settings'), self._host_get('ADDON_ID')
 
     def bump_service_settings_epoch(self):
@@ -532,17 +546,83 @@ class SettingsRouter:
                 if not evicted:
                     self._host_call('_evict_subtitle_settings_cache')
 
+    def _stat_scraper_settings_file(self):
+        """Return (st_mtime_ns, st_size) for service.scraper.kanso/settings.xml, or None."""
+        try:
+            vfs = self._host_get('xbmcvfs')
+            scr_aid = self._host_get('SCRAPER_ADDON_ID')
+            scr_profile = vfs.translatePath(f'special://profile/addon_data/{scr_aid}/')
+            if not scr_profile:
+                return None
+            st = os.stat(os.path.join(scr_profile, 'settings.xml'))
+            return (st.st_mtime_ns, st.st_size)
+        except (OSError, Exception):
+            return None
+
+    def _evict_scraper_settings_cache(self):
+        cache = self._host_get('_settings_cache')
+        for sid in self._host_get('SCRAPER_SETTING_IDS'):
+            for prefix in _CACHE_PREFIXES:
+                cache.pop(f'{prefix}{sid}', None)
+        self._host_get('scraper_settings').cleanup()
+
+    def bump_scraper_settings_epoch(self):
+        """Increment shared Window(10000) epoch so plugin & scraper service observe writes immediately."""
+        hw = self._host_get('homeWindow')
+        try:
+            cur = hw.getProperty(_SCRAPER_SETTINGS_EPOCH_PROP) or '0'
+            next_epoch = str(int(cur) + 1)
+        except (ValueError, TypeError):
+            next_epoch = '1'
+        self._host_set('_last_scraper_settings_epoch', next_epoch)
+        self._host_set('_last_scraper_settings_stat', self._host_call('_stat_scraper_settings_file'))
+        try:
+            hw.setProperty(_SCRAPER_SETTINGS_EPOCH_PROP, next_epoch)
+        except Exception:
+            pass
+        return next_epoch
+
+    def _sync_scraper_settings_epoch(self, force_stat=False):
+        """Evict cached SCRAPER_SETTING_IDS if epoch changed or scraper settings.xml mtime/size changed."""
+        evicted = False
+        hw = self._host_get('homeWindow')
+        try:
+            cur = hw.getProperty(_SCRAPER_SETTINGS_EPOCH_PROP) or ''
+        except Exception:
+            cur = ''
+        if cur and cur != self._host_get('_last_scraper_settings_epoch'):
+            self._host_set('_last_scraper_settings_epoch', cur)
+            self._host_call('_evict_scraper_settings_cache')
+            evicted = True
+
+        now = time.monotonic()
+        last_ts = self._host_get('_last_scraper_stat_check_ts')
+        if force_stat or (now - last_ts) >= 0.5:
+            self._host_set('_last_scraper_stat_check_ts', now)
+            cur_stat = self._host_call('_stat_scraper_settings_file')
+            prev_stat = self._host_get('_last_scraper_settings_stat')
+            if prev_stat is _UNSET_STAT:
+                self._host_set('_last_scraper_settings_stat', cur_stat)
+            elif cur_stat != prev_stat:
+                self._host_set('_last_scraper_settings_stat', cur_stat)
+                if not evicted:
+                    self._host_call('_evict_scraper_settings_cache')
+
     def _sync_companion_epoch_for_key(self, key):
         if key in self._host_get('SERVICE_SETTING_IDS'):
             self._host_call('_sync_service_settings_epoch')
         elif key in self._host_get('SUBTITLE_SETTING_IDS'):
             self._host_call('_sync_subtitle_settings_epoch')
+        elif key in self._host_get('SCRAPER_SETTING_IDS'):
+            self._host_call('_sync_scraper_settings_epoch')
 
     def _bump_companion_epoch_for_addon(self, aid):
         if aid == self._host_get('SERVICE_ADDON_ID'):
             self._host_call('bump_service_settings_epoch')
         elif aid == self._host_get('SUBTITLE_ADDON_ID'):
             self._host_call('bump_subtitle_settings_epoch')
+        elif aid == self._host_get('SCRAPER_ADDON_ID'):
+            self._host_call('bump_scraper_settings_epoch')
 
     def getSetting(self, key):
         """Get setting as string - checks in-memory cache, then Kodi API, then window property fallback"""
@@ -904,6 +984,7 @@ class SettingsRouter:
         self._host_get('settings').cleanup()
         self._host_get('service_settings').cleanup()
         self._host_get('subtitle_settings').cleanup()
+        self._host_get('scraper_settings').cleanup()
 
     def cleanup(self):
         """Release all SWIG proxies owned directly by this router and clear its local caches."""
@@ -914,6 +995,7 @@ class SettingsRouter:
             self.settings,
             self.service_settings,
             self.subtitle_settings,
+            self.scraper_settings,
         ))
 
     getString = getSetting
