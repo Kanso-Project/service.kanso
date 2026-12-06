@@ -1,4 +1,8 @@
-Changelog v1.0.0.piers.2 (2026-12-05):
+Changelog v1.0.0.3 (2026-12-06):
+- Extended kanso_service.settings_proxy.SettingsRouter to 4-way routing covering service.scraper.kanso (SCRAPER_SETTING_IDS + scraper settings epoch cache invalidation).
+- Added idempotent one-time kanso_service.migration.migrate_scraper_settings() invoked at startup alongside subtitle migration.
+
+Changelog v1.0.0 (2026-12-05):
 - Initial Kanso-Project release (service.kanso + kanso_service shared module):
   - Extracted into standalone repository as standalone service.kanso.
   - Rebranded package to kanso_service, IPC keys to kanso.*, metrics to KANSO_METRIC, and DB sync to Kanso-Project/database.anime.kanso.
