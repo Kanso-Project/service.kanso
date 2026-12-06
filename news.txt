@@ -1,5 +1,5 @@
 ========================
-[B]SERVICE KANSO v1.0.0.omega.1[/B]
+[B]SERVICE KANSO v1.0.0.omega.2[/B]
 Initial Kanso Release
 ========================
 
