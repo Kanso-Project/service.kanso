@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-    Otaku Shared Service Leaf #8 - Kodi SWIG Proxies & 3-Way Settings Router
+    Kanso Shared Service Leaf #8 - Kodi SWIG Proxies & 3-Way Settings Router
     ZERO imports from plugin.video.kanso (resources.*) and ZERO 3rd-party packages.
 
     Provides session-cached SWIG proxies (_SettingsProxy, _AddonProxy, _WindowProxy,
