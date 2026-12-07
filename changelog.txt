@@ -1,4 +1,4 @@
-Changelog v1.1.0.omega.1 (2026-12-07):
+Changelog v1.1.0.omega.2 (2026-12-07):
 - Added provider.seadex and provider.tsukihime to SCRAPER_SETTING_SPECS and SCRAPER_SETTING_IDS so SettingsRouter and startup migration transparently route both new scraper toggles to service.scraper.kanso.
 
 Changelog v1.0.0.6 (2026-12-07):
