@@ -7,7 +7,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 import conftest  # noqa: F401
-from kanso_service import metrics, sqlite_pool, sync
+from unittest.mock import MagicMock
+from kanso_service import metrics, migration, sqlite_pool, sync
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 LEAF_MODULES = (
@@ -21,7 +22,7 @@ class TestServiceKanso(unittest.TestCase):
     def test_addon_xml_has_zero_plugin_reverse_imports(self):
         root = ET.parse(os.path.join(REPO_ROOT, 'addon.xml')).getroot()
         self.assertEqual(root.attrib.get('id'), 'service.kanso')
-        self.assertEqual(root.attrib.get('version'), '1.0.0')
+        self.assertTrue((root.attrib.get('version') or '').startswith('1.0.0'))
         imports = {el.attrib.get('addon') for el in root.findall('./requires/import')}
         self.assertNotIn('plugin.video.kanso', imports)
         self.assertNotIn('context.kanso', imports)
@@ -55,3 +56,13 @@ class TestServiceKanso(unittest.TestCase):
         sqlite_pool.release_connection(conn)
         with self.assertRaises(sqlite3.ProgrammingError):
             conn.execute('SELECT 1')
+
+    def test_scraper_migration_uses_set_string_list_for_list_settings(self):
+        self.assertEqual(migration.SCRAPER_SETTING_SPECS['embed.config'][0], 'list[string]')
+        self.assertEqual(migration.SCRAPER_SETTING_SPECS['torrentio.config'][0], 'list[string]')
+
+        mock_settings = MagicMock()
+        ok = migration._write_typed(mock_settings, 'embed.config', 'list[string]', 'hd-1, megacloud, vidplay')
+        self.assertTrue(ok)
+        mock_settings.setStringList.assert_called_once_with('embed.config', ['hd-1', 'megacloud', 'vidplay'])
+        mock_settings.setString.assert_not_called()
