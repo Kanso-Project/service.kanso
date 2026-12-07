@@ -105,6 +105,8 @@ SCRAPER_SETTING_SPECS = {
     'provider.animetoshoalt': ('boolean', 'false'),
     'animetosho.paging': ('integer', '1'),
     'provider.nekobt': ('boolean', 'false'),
+    'provider.seadex': ('boolean', 'true'),
+    'provider.tsukihime': ('boolean', 'true'),
     'provider.torrentio': ('boolean', 'true'),
     'torrentio.config': (
         'list[string]',
