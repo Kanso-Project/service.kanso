@@ -107,7 +107,7 @@ SCRAPER_SETTING_SPECS = {
     'provider.nekobt': ('boolean', 'false'),
     'provider.torrentio': ('boolean', 'true'),
     'torrentio.config': (
-        'string',
+        'list[string]',
         'yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl,'
         'horriblesubs,nyaasi,tokyotosho,anidex,rutor,rutracker,comando,bludv,'
         'torrent9,mejortorrent,wolfmax4k,cinecalidad',
@@ -116,7 +116,7 @@ SCRAPER_SETTING_SPECS = {
     'provider.piratebay': ('boolean', 'true'),
     # Category 2: Embed Providers
     'embed.config': (
-        'string',
+        'list[string]',
         'ayame,doodstream,filelions,filemoon,hd-1,hd-2,hd-3,iga,kwik,megacloud,'
         'megaf,moonf,mp4upload,mp4u,mycloud,noads,noadsalt,ryu,swish,streamtape,'
         'streamwish,t-cloud,vidcdn,vidhide,vidplay,vidsrc,vidstream,volt,yourupload,zto',
@@ -173,6 +173,10 @@ def _write_typed(svc_settings, setting_id, setting_type, raw_val):
         except (ValueError, TypeError):
             return False
         svc_settings.setNumber(setting_id, num_val)
+        return True
+    if setting_type in ('list[string]', 'list[String]'):
+        items = [x.strip() for x in text.split(',') if x.strip()]
+        svc_settings.setStringList(setting_id, items)
         return True
     # string / path / folder / file / addon
     svc_settings.setString(setting_id, str(raw_val if raw_val is not None else ''))

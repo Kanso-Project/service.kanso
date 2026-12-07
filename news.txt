@@ -4,6 +4,7 @@
 ========================
 
 Highlights:
+  * Fixed list[string] scraper migration (embed.config, torrentio.config) and mtime-validated 4-addon schema caching in daemon.load_settings() across hot-updates.
   * Extended SettingsRouter to 4-way routing (plugin + service + subtitles + service.scraper.kanso) with epoch cache invalidation.
   * Added idempotent one-time migrate_scraper_settings() migration from plugin.video.kanso into service.scraper.kanso.
   * Standalone service.kanso + kanso_service module with zero-plugin leaf isolation, refcounted SQLite pool, and database.anime.kanso sync.

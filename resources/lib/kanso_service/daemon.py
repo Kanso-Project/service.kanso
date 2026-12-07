@@ -15,6 +15,7 @@ from resources.lib.ui import control, database_sync
 from kanso_service import sync as _sync
 
 _SETTINGS_XML_CACHE = None
+_SETTINGS_XML_STATS = None
 
 _MENU_SETTINGS = (
     'menu.mainmenu.order', 'menu.mainmenu.config',
@@ -239,10 +240,7 @@ def version_check():
 
 
 def _get_settings_schema_entries():
-    global _SETTINGS_XML_CACHE
-    if _SETTINGS_XML_CACHE is not None:
-        return _SETTINGS_XML_CACHE
-    entries = []
+    global _SETTINGS_XML_CACHE, _SETTINGS_XML_STATS
     schema_specs = [
         (control.ADDON_ID, os.path.join(control.ADDON_PATH, 'resources', 'settings.xml')),
     ]
@@ -252,7 +250,23 @@ def _get_settings_schema_entries():
     sub_path = getattr(control, 'SUBTITLE_ADDON_PATH', '')
     if sub_path:
         schema_specs.append((control.SUBTITLE_ADDON_ID, os.path.join(sub_path, 'resources', 'settings.xml')))
+    scr_path = getattr(control, 'SCRAPER_ADDON_PATH', '')
+    if scr_path:
+        schema_specs.append((getattr(control, 'SCRAPER_ADDON_ID', 'service.scraper.kanso'), os.path.join(scr_path, 'resources', 'settings.xml')))
 
+    cur_stats = []
+    for aid, settings_path in schema_specs:
+        try:
+            st = os.stat(settings_path)
+            cur_stats.append((aid, st.st_mtime_ns, st.st_size))
+        except OSError:
+            cur_stats.append((aid, None, None))
+    cur_stats_tuple = tuple(cur_stats)
+
+    if _SETTINGS_XML_CACHE is not None and _SETTINGS_XML_STATS == cur_stats_tuple:
+        return _SETTINGS_XML_CACHE
+
+    entries = []
     for aid, settings_path in schema_specs:
         if not settings_path or not os.path.exists(settings_path):
             continue
@@ -264,11 +278,12 @@ def _get_settings_schema_entries():
             if s_id and s_type and s_type != 'action':
                 entries.append((aid, s_id, s_type.lower()))
     _SETTINGS_XML_CACHE = tuple(entries)
+    _SETTINGS_XML_STATS = cur_stats_tuple
     return _SETTINGS_XML_CACHE
 
 
 def load_settings():
-    """Load plugin + service + subtitle settings into Kodi window properties using cached schemas."""
+    """Load plugin + service + subtitle + scraper settings into Kodi window properties using mtime-validated schemas."""
     try:
         entries = _get_settings_schema_entries()
     except Exception as e:
@@ -277,13 +292,18 @@ def load_settings():
 
     svc_aid = getattr(control, 'SERVICE_ADDON_ID', 'service.kanso')
     sub_aid = getattr(control, 'SUBTITLE_ADDON_ID', 'service.subtitles.kanso')
+    scr_aid = getattr(control, 'SCRAPER_ADDON_ID', 'service.scraper.kanso')
     for aid, s_id, s_type in entries:
         if aid == svc_aid:
-            proxy = control.service_settings
+            proxy = getattr(control, 'service_settings', None)
         elif aid == sub_aid:
-            proxy = control.subtitle_settings
+            proxy = getattr(control, 'subtitle_settings', None)
+        elif aid == scr_aid:
+            proxy = getattr(control, 'scraper_settings', None)
         else:
-            proxy = control.settings
+            proxy = getattr(control, 'settings', None)
+        if proxy is None:
+            continue
         prop_name = f"{aid}_{s_id}"
         try:
             if s_type == 'boolean':
@@ -741,6 +761,7 @@ def _shutdown_cleanup(multipage_worker=None):
 
 def _check_plugin_hot_update(standby_state):
     """Detect plugin.video.kanso version transition safely without importlib.reload()."""
+    global _SETTINGS_XML_CACHE, _SETTINGS_XML_STATS
     cur_ver = _read_plugin_addon_version()
     prev_ver = standby_state.get('plugin_version')
     if prev_ver and cur_ver and cur_ver != prev_ver:
@@ -749,6 +770,8 @@ def _check_plugin_hot_update(standby_state):
             "clearing settings cache and refreshing context flags",
             'info',
         )
+        _SETTINGS_XML_CACHE = None
+        _SETTINGS_XML_STATS = None
         control.clearSettingsCache()
         control.process_context()
         standby_state['plugin_version'] = cur_ver
