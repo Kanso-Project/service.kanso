@@ -225,8 +225,10 @@ class ConnectivityGate:
 
         trip_reason = 'distinct_dns_hosts' if distinct_hosts >= self.min_distinct_hosts else 'internet_probe_failed'
         emit_tripped = False
+        # Re-sample wall clock AFTER probe() so a slow DNS timeout cannot make `until` already expired
+        trip_now = time.time()
         with self._lock:
-            until = min(now + self.ttl_seconds, now + 15.0)
+            until = min(trip_now + self.ttl_seconds, trip_now + 15.0)
             self._gate_until = until
             self._write_window_until(until)
             if not self._was_tripped:

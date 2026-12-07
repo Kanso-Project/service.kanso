@@ -66,3 +66,43 @@ class TestServiceKanso(unittest.TestCase):
         self.assertTrue(ok)
         mock_settings.setStringList.assert_called_once_with('embed.config', ['hd-1', 'megacloud', 'vidplay'])
         mock_settings.setString.assert_not_called()
+
+    def test_connectivity_gate_ttl_anchored_after_slow_probe(self):
+        """Regression for 10.13.0.16: 16s DNS timeout inside probe() must not expire dns_gate 2ms after tripping."""
+        import socket
+        from unittest.mock import patch
+        from kanso_service import connectivity
+
+        clock = {'t': 1000.0}
+        props = {}
+        events = []
+
+        def fake_time():
+            return clock['t']
+
+        def slow_failed_probe():
+            # Simulate DNS getaddrinfo blocking for 16s (> 15s TTL)
+            clock['t'] += 16.0
+            return False
+
+        gate = connectivity.ConnectivityGate(
+            ttl_seconds=15.0,
+            get_prop_fn=lambda k: props.get(k, ''),
+            set_prop_fn=lambda k, v: props.__setitem__(k, v),
+            clear_prop_fn=lambda k: props.pop(k, None),
+            metric_fn=lambda ev, level='info', **kw: events.append((ev, kw)),
+            verify_connectivity_fn=slow_failed_probe,
+        )
+
+        with patch.object(connectivity.time, 'time', side_effect=fake_time):
+            tripped = gate.record_failure('hianime.at', socket.gaierror(-3, 'Temporary failure in name resolution'))
+            self.assertTrue(tripped)
+            # 2ms later, gate MUST remain tripped (NOT immediately ttl_expired!)
+            clock['t'] += 0.002
+            self.assertTrue(gate.is_tripped())
+            self.assertEqual([kw.get('state') for _, kw in events], ['tripped'])
+            # After full 15s from probe completion, gate clears cleanly
+            clock['t'] += 15.1
+            self.assertFalse(gate.is_tripped())
+            self.assertEqual([kw.get('state') for _, kw in events], ['tripped', 'cleared'])
+
