@@ -1,4 +1,7 @@
-Changelog v1.0.0.omega.6 (2026-12-07):
+Changelog v1.1.0 (2026-12-07):
+- Added provider.seadex and provider.tsukihime to SCRAPER_SETTING_SPECS and SCRAPER_SETTING_IDS so SettingsRouter and startup migration transparently route both new scraper toggles to service.scraper.kanso.
+
+Changelog v1.0.0.6 (2026-12-07):
 - Fixed ConnectivityGate.record_failure() to re-sample the wall clock after slow DNS probes complete, preventing the 15s dns_gate TTL from expiring within milliseconds during Wi-Fi/DNS outages.
 
 Changelog v1.0.0.4 (2026-12-06):
