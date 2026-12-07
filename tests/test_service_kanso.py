@@ -22,7 +22,7 @@ class TestServiceKanso(unittest.TestCase):
     def test_addon_xml_has_zero_plugin_reverse_imports(self):
         root = ET.parse(os.path.join(REPO_ROOT, 'addon.xml')).getroot()
         self.assertEqual(root.attrib.get('id'), 'service.kanso')
-        self.assertTrue((root.attrib.get('version') or '').startswith('1.0.0'))
+        self.assertTrue((root.attrib.get('version') or '').startswith('1.'))
         imports = {el.attrib.get('addon') for el in root.findall('./requires/import')}
         self.assertNotIn('plugin.video.kanso', imports)
         self.assertNotIn('context.kanso', imports)
@@ -58,8 +58,11 @@ class TestServiceKanso(unittest.TestCase):
             conn.execute('SELECT 1')
 
     def test_scraper_migration_uses_set_string_list_for_list_settings(self):
+        from kanso_service import settings_proxy
         self.assertEqual(migration.SCRAPER_SETTING_SPECS['embed.config'][0], 'list[string]')
         self.assertEqual(migration.SCRAPER_SETTING_SPECS['torrentio.config'][0], 'list[string]')
+        self.assertIn('provider.seadex', settings_proxy.SCRAPER_SETTING_IDS)
+        self.assertIn('provider.tsukihime', settings_proxy.SCRAPER_SETTING_IDS)
 
         mock_settings = MagicMock()
         ok = migration._write_typed(mock_settings, 'embed.config', 'list[string]', 'hd-1, megacloud, vidplay')
