@@ -1,4 +1,7 @@
-Changelog v1.0.0.omega.4 (2026-12-06):
+Changelog v1.0.0.6 (2026-12-07):
+- Fixed ConnectivityGate.record_failure() to re-sample the wall clock after slow DNS probes complete, preventing the 15s dns_gate TTL from expiring within milliseconds during Wi-Fi/DNS outages.
+
+Changelog v1.0.0.4 (2026-12-06):
 - Fixed SCRAPER_SETTING_SPECS and migration._write_typed() to migrate list[string] settings (embed.config, torrentio.config) via setStringList() instead of setString().
 - Fixed daemon._get_settings_schema_entries() and daemon.load_settings() to include service.scraper.kanso (control.scraper_settings) and auto-invalidate _SETTINGS_XML_CACHE on (mtime, size) change or plugin hot-update, preventing stale Invalid setting type errors after upgrades.
 
