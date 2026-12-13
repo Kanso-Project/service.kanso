@@ -109,3 +109,80 @@ class TestServiceKanso(unittest.TestCase):
             self.assertFalse(gate.is_tripped())
             self.assertEqual([kw.get('state') for _, kw in events], ['tripped', 'cleared'])
 
+    def test_streaming_xz_sync_requires_anime_table_checks_fallback_sha_and_decouples_retry(self):
+        import hashlib
+        import lzma
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            src_good = os.path.join(td, 'good.db')
+            c = sqlite3.connect(src_good)
+            c.execute('CREATE TABLE anime (mal_id INTEGER PRIMARY KEY, mal_title TEXT)')
+            c.execute("INSERT INTO anime VALUES (52991, 'Frieren')")
+            c.commit()
+            c.close()
+            with open(src_good, 'rb') as f:
+                good_raw = f.read()
+            good_xz = lzma.compress(good_raw)
+            good_sha = hashlib.sha256(good_raw).hexdigest()
+
+            src_notbl = os.path.join(td, 'notbl.db')
+            c2 = sqlite3.connect(src_notbl)
+            c2.execute('CREATE TABLE wrong_tbl (x INTEGER)')
+            c2.commit()
+            c2.close()
+            with open(src_notbl, 'rb') as f:
+                notbl_raw = f.read()
+
+            # 1. Chunked streaming decompression writes valid SQLite + matches SHA-256
+            out_tmp = os.path.join(td, 'streamed.db')
+            sha, written, first16 = sync._decompress_chunks_to_file(
+                sync._iter_bytes_chunks(good_xz, chunk_size=128), out_tmp, url='anime_mappings.db.xz'
+            )
+            self.assertEqual(sha, good_sha)
+            self.assertEqual(written, len(good_raw))
+            self.assertTrue(first16.startswith(b'SQLite format 3\x00'))
+
+            # 2. update_mappings_db rejects DB missing 'anime' table and enforces manifest SHA on fallback URL
+            fake_paths = {
+                'data_path': td,
+                'mapping_db': os.path.join(td, 'mappings.db'),
+                'metadata_db': os.path.join(td, 'anime_metadata.db'),
+                'maldub_file': os.path.join(td, 'mal_dub.json'),
+            }
+            resp_bad_tbl = MagicMock(status_code=200, content=notbl_raw, headers={})
+            with patch.object(sync, '_paths', return_value=fake_paths), \
+                 patch.object(sync, '_get_setting', return_value=''), \
+                 patch.object(sync, '_set_setting'), \
+                 patch.object(sync, '_http_get', return_value=resp_bad_tbl), \
+                 patch.dict(sync._hooks, {'http_get_fn': lambda u, **kw: resp_bad_tbl}):
+                self.assertFalse(sync.update_mappings_db(url='https://example.test/notbl.db'))
+
+            resp_503 = MagicMock(status_code=503, content=b'', headers={})
+            resp_raw_wrong = MagicMock(status_code=200, content=good_raw, headers={})
+
+            def _fallback_http(url, **kw):
+                return resp_503 if url.endswith('.xz') else resp_raw_wrong
+
+            with patch.object(sync, '_paths', return_value=fake_paths), \
+                 patch.object(sync, '_get_setting', return_value=''), \
+                 patch.object(sync, '_set_setting'), \
+                 patch.object(sync, '_fetch_mappings_manifest_sha256', return_value='0' * 64), \
+                 patch.dict(sync._hooks, {'http_get_fn': _fallback_http}):
+                # Must fail because fallback URL now also validates manifest_sha!
+                self.assertFalse(sync.update_mappings_db())
+
+            # 3. _maybe_sync_daily_mappings does NOT stamp update.time.30 when metadata sync fails
+            stamped = []
+            with patch.object(sync, '_abort_requested', return_value=False), \
+                 patch.object(sync, '_is_standby', return_value=False), \
+                 patch.object(sync.xbmc, 'Player', return_value=MagicMock(**{'isPlayingVideo.return_value': False})), \
+                 patch.object(sync, '_get_int', return_value=0), \
+                 patch.object(sync, '_set_int', side_effect=lambda k, v: stamped.append((k, v))), \
+                 patch.object(sync, 'update_mappings_db', return_value=True), \
+                 patch.object(sync, 'update_metadata_db', return_value=False):
+                self.assertTrue(sync._maybe_sync_daily_mappings())
+                self.assertEqual(stamped, [])
+
+
