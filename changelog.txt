@@ -1,3 +1,11 @@
+Changelog v1.1.3 (2026-12-13):
+- Database Audit Fixes & UX Wins:
+  - Fix FTS5 search, Music format browse, and MAL placeholder posters
+  - Add batched unique ID lookups and automatic offline metadata enrichment for Kodi lists
+  - Speed up Watch Order via offline DB hydration with chronological franchise fallback
+  - Add live AniZip/AniList API fallbacks across scraper ID bridge, scrobbler, and sequel lookups
+  - Streamline service.kanso and metadata.anime.kanso xz database sync with SHA-256 verification
+
 Changelog v1.1.2 (2026-12-13):
 - Database Audit Fixes & UX Wins:
   - Fix FTS5 search, Music format browse, and MAL placeholder posters
