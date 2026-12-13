@@ -15,6 +15,9 @@ import os
 import shutil
 import threading
 import time
+import urllib.error
+import urllib.request
+import zlib
 
 import xbmc
 import xbmcvfs
@@ -266,6 +269,144 @@ def _decompress_mappings_payload(raw_bytes, url=''):
     return raw_bytes
 
 
+def _decompress_chunks_to_file(chunk_iter, dest_tmp_path, url=''):
+    """Stream compressed (.xz/.gz) or raw chunks directly to disk while computing SHA-256."""
+    os.makedirs(os.path.dirname(dest_tmp_path), exist_ok=True)
+    hasher = hashlib.sha256()
+    total_written = 0
+    header_bytes = bytearray()
+    mode = None
+    decomp = None
+
+    with open(dest_tmp_path, 'wb') as tf:
+        for chunk in chunk_iter:
+            if not chunk:
+                continue
+            if mode is None:
+                url_l = str(url or '').lower()
+                if chunk.startswith(b'\xfd7zXZ\x00') or url_l.endswith('.xz'):
+                    mode = 'xz'
+                    decomp = lzma.LZMADecompressor()
+                elif chunk.startswith(b'\x1f\x8b') or url_l.endswith('.gz'):
+                    mode = 'gz'
+                    decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                else:
+                    mode = 'raw'
+            if mode == 'raw':
+                out = chunk
+            else:
+                out = decomp.decompress(chunk)
+            if out:
+                if len(header_bytes) < 16:
+                    header_bytes.extend(out[:16 - len(header_bytes)])
+                hasher.update(out)
+                tf.write(out)
+                total_written += len(out)
+
+        if mode == 'gz' and decomp is not None:
+            tail = decomp.flush()
+            if tail:
+                if len(header_bytes) < 16:
+                    header_bytes.extend(tail[:16 - len(header_bytes)])
+                hasher.update(tail)
+                tf.write(tail)
+                total_written += len(tail)
+        elif mode == 'xz' and decomp is not None and not decomp.eof:
+            raise lzma.LZMAError("Truncated .xz stream (EOF not reached)")
+
+        try:
+            tf.flush()
+            os.fsync(tf.fileno())
+        except OSError:
+            pass
+
+    return hasher.hexdigest().lower(), total_written, bytes(header_bytes)
+
+
+def _iter_bytes_chunks(raw_bytes, chunk_size=65536):
+    mv = memoryview(raw_bytes)
+    for offset in range(0, len(mv), chunk_size):
+        yield bytes(mv[offset:offset + chunk_size])
+
+
+def _download_payload_to_file(url, tmp_path, headers=None, timeout=30):
+    """Fetch *url* and stream-decompress into *tmp_path*.
+
+    Returns ``(status_code, resp_headers, sha256_hex, bytes_written, first16)``.
+    Uses direct chunked urllib streaming in standalone daemon mode (keeping peak RAM ~8 MB on
+    1 GB Android TV boxes) and chunked decompression over `_http_get` when a host hook is active.
+    """
+    req_headers = dict(headers or {})
+    if _hooks.get('http_get_fn') is None:
+        safe_url = http_client._validate_url_scheme(url)
+        if http_client.is_connectivity_gate_tripped():
+            return 0, {}, '', 0, b''
+        req_headers.setdefault('User-Agent', http_client._get_cached_useragent(mobile=False))
+        req = urllib.request.Request(safe_url, headers=req_headers)
+        verify = True
+        try:
+            verify = bool(http_client._hooks['verify_ssl_fn']())
+        except Exception:
+            verify = True
+        ssl_fn = http_client._hooks.get('ssl_context_fn') or http_client._get_ssl_context
+        ctx = ssl_fn(verify=verify)
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
+        try:
+            resp = opener.open(req, timeout=float(timeout))
+        except urllib.error.HTTPError as exc:
+            code = getattr(exc, 'code', 0) or 0
+            hdrs = dict(exc.headers.items()) if getattr(exc, 'headers', None) else {}
+            try:
+                exc.close()
+            except Exception:
+                pass
+            return code, hdrs, '', 0, b''
+        try:
+            code = getattr(resp, 'status', None) or getattr(resp, 'code', 200)
+            hdrs = dict(resp.headers.items()) if getattr(resp, 'headers', None) else {}
+            if code != 200:
+                return code, hdrs, '', 0, b''
+
+            def _stream_chunks():
+                while True:
+                    block = resp.read(65536)
+                    if not block:
+                        break
+                    yield block
+
+            sha_hex, written, first16 = _decompress_chunks_to_file(_stream_chunks(), tmp_path, url=url)
+            return code, hdrs, sha_hex, written, first16
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+    response = _http_get(url, headers=req_headers, timeout=timeout)
+    if not response:
+        return 0, {}, '', 0, b''
+    hdrs = dict(response.headers) if hasattr(response, 'headers') and response.headers else {}
+    code = getattr(response, 'status_code', 0) or 0
+    if code == 304:
+        return 304, hdrs, '', 0, b''
+    if code == 200 and response.content:
+        sha_hex, written, first16 = _decompress_chunks_to_file(
+            _iter_bytes_chunks(response.content), tmp_path, url=url
+        )
+        return 200, hdrs, sha_hex, written, first16
+    return code, hdrs, '', 0, b''
+
+
+def _header_ci(headers, key):
+    if not headers:
+        return ''
+    kl = key.lower()
+    for hk, hv in headers.items():
+        if str(hk).lower() == kl:
+            return str(hv or '')
+    return ''
+
+
 def _fetch_mappings_manifest_sha256(file_key='raw'):
     """Fetch expected raw SHA-256 checksum from database.anime.kanso manifest.json if reachable."""
     try:
@@ -281,10 +422,11 @@ def _fetch_mappings_manifest_sha256(file_key='raw'):
 
 
 def update_metadata_db(url=None, expected_sha256=None):
-    """Download and verify optional correlated anime_metadata.db.xz into metadataDB."""
+    """Download, verify SHA-256 + PRAGMA quick_check, and atomically swap anime_metadata.db with .bak rollback."""
     target_url = url or METADATA_XZ_URL
     paths = _paths()
     dest_path = paths['metadata_db']
+    bak_path = f"{dest_path}.bak"
     tmp_path = f"{dest_path}.candidate.tmp"
     etag_path = f"{dest_path}.etag"
     manifest_sha = expected_sha256 if url is not None else _fetch_mappings_manifest_sha256('metadata_raw')
@@ -298,19 +440,19 @@ def update_metadata_db(url=None, expected_sha256=None):
                     headers['If-None-Match'] = saved_etag
             except OSError:
                 pass
-        response = _http_get(target_url, headers=headers, timeout=25)
-        if response and response.status_code == 304:
+        status_code, resp_headers, actual_sha, written, _first16 = _download_payload_to_file(
+            target_url, tmp_path, headers=headers, timeout=45
+        )
+        if status_code == 304:
             return True
-        if response and response.status_code == 200 and response.content:
-            raw_payload = _decompress_mappings_payload(response.content, target_url)
-            if manifest_sha:
-                actual_sha = hashlib.sha256(raw_payload).hexdigest().lower()
-                if actual_sha != str(manifest_sha).strip().lower():
-                    _log(f"### Metadata DB SHA-256 mismatch: expected {manifest_sha}, got {actual_sha}", 'error')
-                    return False
-            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-            with open(tmp_path, 'wb') as tf:
-                tf.write(raw_payload)
+        if status_code == 200 and written > 0:
+            if manifest_sha and actual_sha != str(manifest_sha).strip().lower():
+                _log(f"### Metadata DB SHA-256 mismatch: expected {manifest_sha}, got {actual_sha}", 'error')
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                return False
             ok_check, reason = sqlite_pool.verify_sqlite_integrity(tmp_path, required_tables=('anime_metadata',))
             if not ok_check:
                 _log(f"### Candidate anime_metadata.db failed quick_check ({reason})", 'warning')
@@ -318,10 +460,18 @@ def update_metadata_db(url=None, expected_sha256=None):
                     os.remove(tmp_path)
                 except OSError:
                     pass
+                if (not os.path.exists(dest_path) or not sqlite_pool.verify_sqlite_integrity(dest_path, required_tables=('anime_metadata',))[0]) and os.path.exists(bak_path):
+                    shutil.copy2(bak_path, dest_path)
                 return False
+            if os.path.exists(dest_path) and sqlite_pool.verify_sqlite_integrity(dest_path, required_tables=('anime_metadata',))[0]:
+                try:
+                    shutil.copy2(dest_path, bak_path)
+                except OSError:
+                    pass
             _close_db(dest_path)
             os.replace(tmp_path, dest_path)
-            new_etag = response.headers.get('Etag') or response.headers.get('ETag', '') if hasattr(response, 'headers') and response.headers else ''
+            _close_db(dest_path)
+            new_etag = _header_ci(resp_headers, 'ETag')
             if new_etag:
                 try:
                     with open(etag_path, 'w', encoding='utf-8') as ef:
@@ -368,57 +518,55 @@ def update_mappings_db(url=None, expected_sha256=None):
 
     for idx, fetch_url in enumerate(candidate_urls):
         try:
-            response = _http_get(fetch_url, headers=headers, timeout=20)
-            if response and response.status_code == 304:
+            status_code, resp_headers, actual_sha, written, first16 = _download_payload_to_file(
+                fetch_url, tmp_path, headers=headers, timeout=30
+            )
+            if status_code == 304:
                 _log("### Mappings unchanged (304 Not Modified)")
                 return True
-            if response and response.status_code == 200 and response.content:
-                raw_payload = _decompress_mappings_payload(response.content, fetch_url)
+            if status_code == 200 and written > 0:
                 sha_header = (
-                    (manifest_sha if fetch_url == MAPPINGS_XZ_URL else expected_sha256)
-                    or (response.headers.get('X-Checksum-Sha256') if hasattr(response, 'headers') and response.headers else None)
+                    (manifest_sha if using_default else expected_sha256)
+                    or _header_ci(resp_headers, 'X-Checksum-Sha256')
+                    or None
                 )
-                if sha_header:
-                    actual_sha = hashlib.sha256(raw_payload).hexdigest().lower()
-                    if actual_sha != str(sha_header).strip().lower():
-                        _log(f"### Mappings SHA-256 mismatch: expected {sha_header}, got {actual_sha}", 'error')
-                        return False
+                if sha_header and actual_sha != str(sha_header).strip().lower():
+                    _log(f"### Mappings SHA-256 mismatch: expected {sha_header}, got {actual_sha}", 'error')
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                    return False
 
-                os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-                with open(tmp_path, 'wb') as tf:
-                    tf.write(raw_payload)
-
-                if raw_payload.startswith(b'SQLite format 3\x00') or os.path.exists(dest_path):
-                    ok_check, reason = sqlite_pool.verify_sqlite_integrity(tmp_path, required_tables=())
+                if first16.startswith(b'SQLite format 3\x00') or os.path.exists(dest_path):
+                    ok_check, reason = sqlite_pool.verify_sqlite_integrity(tmp_path, required_tables=('anime',))
                     if not ok_check:
                         _log(f"### Candidate mappings.db failed quick_check ({reason}); keeping existing DB", 'warning')
                         try:
                             os.remove(tmp_path)
                         except OSError:
                             pass
-                        if (not os.path.exists(dest_path) or not sqlite_pool.verify_sqlite_integrity(dest_path, required_tables=())[0]) and os.path.exists(bak_path):
+                        if (not os.path.exists(dest_path) or not sqlite_pool.verify_sqlite_integrity(dest_path, required_tables=('anime',))[0]) and os.path.exists(bak_path):
                             shutil.copy2(bak_path, dest_path)
                         return False
 
-                if os.path.exists(dest_path) and sqlite_pool.verify_sqlite_integrity(dest_path, required_tables=())[0]:
+                if os.path.exists(dest_path) and sqlite_pool.verify_sqlite_integrity(dest_path, required_tables=('anime',))[0]:
                     try:
                         shutil.copy2(dest_path, bak_path)
                     except OSError:
                         pass
 
                 _close_db(dest_path)
-                try:
-                    with open(tmp_path, 'rb+') as tf_sync:
-                        os.fsync(tf_sync.fileno())
-                except OSError:
-                    pass
-
                 atomic_ok = False
                 try:
                     os.replace(tmp_path, dest_path)
                     atomic_ok = os.path.exists(dest_path)
                 except OSError:
-                    atomic_ok = _atomic_write_bytes(dest_path, raw_payload)
+                    try:
+                        with open(tmp_path, 'rb') as rf:
+                            atomic_ok = _atomic_write_bytes(dest_path, rf.read())
+                    except OSError:
+                        atomic_ok = False
                     try:
                         if os.path.exists(tmp_path):
                             os.remove(tmp_path)
@@ -427,8 +575,8 @@ def update_mappings_db(url=None, expected_sha256=None):
 
                 if atomic_ok:
                     _close_db(dest_path)
-                    new_etag = response.headers.get('Etag') or response.headers.get('ETag', '')
-                    new_mtime = response.headers.get('Last-Modified', '')
+                    new_etag = _header_ci(resp_headers, 'ETag')
+                    new_mtime = _header_ci(resp_headers, 'Last-Modified')
                     if new_etag:
                         _set_setting('mappings.etag', new_etag)
                     if new_mtime:
@@ -439,7 +587,7 @@ def update_mappings_db(url=None, expected_sha256=None):
                 if os.path.exists(bak_path) and not os.path.exists(dest_path):
                     shutil.copy2(bak_path, dest_path)
                 return False
-            _log(f"### Failed to update mappings from {fetch_url}: HTTP {getattr(response, 'status_code', 'unknown')}")
+            _log(f"### Failed to update mappings from {fetch_url}: HTTP {status_code or 'unknown'}")
         except Exception as e:
             _log(f"### Failed to update mappings from {fetch_url}: {e}")
             try:
@@ -470,7 +618,7 @@ def _maybe_sync_daily_mappings(interval_s=86_400):
     try:
         ok_map = update_mappings_db()
         ok_meta = update_metadata_db()
-        if ok_map:
+        if ok_map and ok_meta:
             _set_int('update.time.30', int(time.time()))
         return bool(ok_map or ok_meta)
     finally:
