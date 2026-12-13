@@ -1,3 +1,6 @@
+Changelog v1.1.1 (2026-12-12):
+- Updated SCRAPER_SETTING_SPECS fresh-install defaults for provider.animepahe and provider.gogo to false (matching service.scraper.kanso v1.2.1).
+
 Changelog v1.1.0 (2026-12-07):
 - Added provider.seadex and provider.tsukihime to SCRAPER_SETTING_SPECS and SCRAPER_SETTING_IDS so SettingsRouter and startup migration transparently route both new scraper toggles to service.scraper.kanso.
 
