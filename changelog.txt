@@ -1,3 +1,9 @@
+Changelog v1.1.4.piers.1 (2026-12-13):
+- Smart DB Sync & v2.9 Support:
+  - Short-circuit mappings.db and anime_metadata.db downloads via manifest SHA-256
+  - Sync anime_metadata.db weekly after initial install while keeping mappings.db daily
+  - Verify slim v2.9 anime_metadata.db compatibility
+
 Changelog v1.1.3.piers.1 (2026-12-13):
 - Database Audit Fixes & UX Wins:
   - Fix FTS5 search, Music format browse, and MAL placeholder posters

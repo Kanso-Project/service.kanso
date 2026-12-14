@@ -185,4 +185,99 @@ class TestServiceKanso(unittest.TestCase):
                 self.assertTrue(sync._maybe_sync_daily_mappings())
                 self.assertEqual(stamped, [])
 
+    def test_manifest_sha_short_circuit_and_weekly_metadata_cadence(self):
+        """Local manifest SHA-256 short-circuits downloads and metadata syncs weekly after first install."""
+        import hashlib
+        import lzma
+        import sqlite3
+        import tempfile
+        import time
+        from unittest.mock import MagicMock, patch
+        from kanso_service import sync
+
+        with tempfile.TemporaryDirectory() as td:
+            src_map = os.path.join(td, 'src_map.db')
+            cm = sqlite3.connect(src_map)
+            cm.execute('CREATE TABLE anime (mal_id INTEGER PRIMARY KEY)')
+            cm.execute('INSERT INTO anime VALUES (1)')
+            cm.commit()
+            cm.close()
+            with open(src_map, 'rb') as f:
+                map_raw = f.read()
+            map_xz = lzma.compress(map_raw)
+            map_sha = hashlib.sha256(map_raw).hexdigest()
+
+            src_meta = os.path.join(td, 'src_meta.db')
+            cd = sqlite3.connect(src_meta)
+            cd.execute('CREATE TABLE anime_metadata (mal_id INTEGER PRIMARY KEY)')
+            cd.execute('INSERT INTO anime_metadata VALUES (1)')
+            cd.commit()
+            cd.close()
+            with open(src_meta, 'rb') as f:
+                meta_raw = f.read()
+            meta_xz = lzma.compress(meta_raw)
+            meta_sha = hashlib.sha256(meta_raw).hexdigest()
+
+            fake_paths = {
+                'data_path': td,
+                'mapping_db': os.path.join(td, 'mappings.db'),
+                'metadata_db': os.path.join(td, 'anime_metadata.db'),
+                'maldub_file': os.path.join(td, 'mal_dub.json'),
+            }
+            manifest_payload = {
+                'files': {
+                    'raw': {'sha256': map_sha, 'content_sha256': 'a' * 64},
+                    'metadata_raw': {'sha256': meta_sha, 'content_sha256': 'b' * 64},
+                }
+            }
+            downloads = []
+
+            def _fake_http(url, **kw):
+                if url.endswith('manifest.json'):
+                    r = MagicMock(status_code=200, headers={})
+                    r.json.return_value = manifest_payload
+                    return r
+                downloads.append(url)
+                if url.endswith('anime_mappings.db.xz'):
+                    return MagicMock(status_code=200, content=map_xz, headers={'ETag': '"m1"'})
+                if url.endswith('anime_metadata.db.xz'):
+                    return MagicMock(status_code=200, content=meta_xz, headers={'ETag': '"d1"'})
+                return MagicMock(status_code=404, content=b'', headers={})
+
+            sync._LAST_MANIFEST['data'] = None
+            with patch.object(sync, '_paths', return_value=fake_paths), \
+                 patch.object(sync, '_get_setting', return_value=''), \
+                 patch.object(sync, '_set_setting'), \
+                 patch.dict(sync._hooks, {'http_get_fn': _fake_http}):
+                # First sync downloads both .xz files
+                self.assertTrue(sync.update_mappings_db())
+                self.assertTrue(sync.update_metadata_db())
+                self.assertEqual(len(downloads), 2)
+
+                # Second sync with matching content_sha256 short-circuits with 0 .xz downloads!
+                self.assertTrue(sync.update_mappings_db())
+                self.assertTrue(sync.update_metadata_db())
+                self.assertEqual(len(downloads), 2)
+
+            # Weekly cadence: when anime_metadata.db.last_sync is recent, _maybe_sync_daily_mappings skips metadata
+            stamped = []
+            meta_calls = []
+            with patch.object(sync, '_paths', return_value=fake_paths), \
+                 patch.object(sync, '_abort_requested', return_value=False), \
+                 patch.object(sync, '_is_standby', return_value=False), \
+                 patch.object(sync.xbmc, 'Player', return_value=MagicMock(**{'isPlayingVideo.return_value': False})), \
+                 patch.object(sync, '_get_int', return_value=0), \
+                 patch.object(sync, '_set_int', side_effect=lambda k, v: stamped.append((k, v))), \
+                 patch.object(sync, 'update_mappings_db', return_value=True), \
+                 patch.object(sync, 'update_metadata_db', side_effect=lambda: (meta_calls.append(1) or True)):
+                self.assertTrue(sync._maybe_sync_daily_mappings())
+                self.assertEqual(meta_calls, [])
+                self.assertEqual(len(stamped), 1)
+
+                # Once last_sync is > 7 days old, metadata sync runs again
+                sync._write_sidecar(f"{fake_paths['metadata_db']}.last_sync", str(int(time.time()) - 8 * 86400))
+                self.assertTrue(sync._maybe_sync_daily_mappings())
+                self.assertEqual(len(meta_calls), 1)
+
+
 
