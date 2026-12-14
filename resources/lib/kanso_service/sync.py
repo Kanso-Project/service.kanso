@@ -407,15 +407,66 @@ def _header_ci(headers, key):
     return ''
 
 
+_LAST_MANIFEST = {'url': '', 'data': None}
+
+
+def _read_sidecar(path):
+    try:
+        if path and os.path.exists(path):
+            with open(path, 'r', encoding='utf-8') as fh:
+                return fh.read().strip()
+    except OSError:
+        pass
+    return ''
+
+
+def _write_sidecar(path, value):
+    try:
+        if path:
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(str(value or '').strip())
+    except OSError:
+        pass
+
+
+def _fetch_mappings_manifest_doc():
+    """Fetch database.anime.kanso manifest.json fresh and retain parsed doc for same-call field lookup."""
+    url = MAPPINGS_MANIFEST_URL
+    _LAST_MANIFEST['url'] = url
+    _LAST_MANIFEST['data'] = None
+    try:
+        resp = _http_get(url, timeout=6)
+        if resp and resp.status_code == 200:
+            data = safe_json.safe_json(resp, default={})
+            if isinstance(data, dict) and data:
+                _LAST_MANIFEST['data'] = data
+                return data
+    except Exception:
+        pass
+    return {}
+
+
 def _fetch_mappings_manifest_sha256(file_key='raw'):
     """Fetch expected raw SHA-256 checksum from database.anime.kanso manifest.json if reachable."""
     try:
-        resp = _http_get(MAPPINGS_MANIFEST_URL, timeout=6)
-        if resp and resp.status_code == 200:
-            data = safe_json.safe_json(resp, default={})
-            raw_sha = ((data.get('files') or {}).get(file_key) or {}).get('sha256')
-            if raw_sha and len(str(raw_sha).strip()) == 64:
-                return str(raw_sha).strip().lower()
+        data = _fetch_mappings_manifest_doc()
+        raw_sha = ((data.get('files') or {}).get(file_key) or {}).get('sha256')
+        if raw_sha and len(str(raw_sha).strip()) == 64:
+            return str(raw_sha).strip().lower()
+    except Exception:
+        pass
+    return None
+
+
+def _get_cached_manifest_content_sha256(file_key='raw'):
+    """Return logical content_sha256 from the manifest.json just fetched in the current call."""
+    try:
+        if _LAST_MANIFEST.get('url') != MAPPINGS_MANIFEST_URL:
+            return None
+        data = _LAST_MANIFEST.get('data') or {}
+        csha = ((data.get('files') or {}).get(file_key) or {}).get('content_sha256')
+        if csha and len(str(csha).strip()) == 64:
+            return str(csha).strip().lower()
     except Exception:
         pass
     return None
@@ -429,21 +480,39 @@ def update_metadata_db(url=None, expected_sha256=None):
     bak_path = f"{dest_path}.bak"
     tmp_path = f"{dest_path}.candidate.tmp"
     etag_path = f"{dest_path}.etag"
-    manifest_sha = expected_sha256 if url is not None else _fetch_mappings_manifest_sha256('metadata_raw')
+    sha_path = f"{dest_path}.sha256"
+    csha_path = f"{dest_path}.content_sha256"
+    last_sync_path = f"{dest_path}.last_sync"
+    using_default = (url is None)
+    manifest_sha = expected_sha256 if not using_default else _fetch_mappings_manifest_sha256('metadata_raw')
+    manifest_csha = _get_cached_manifest_content_sha256('metadata_raw') if using_default else None
+
+    # Local manifest SHA / logical content_sha256 short-circuit (0 bytes downloaded, 0 flash writes)
+    if using_default and os.path.exists(dest_path):
+        local_sha = _read_sidecar(sha_path).lower()
+        local_csha = _read_sidecar(csha_path).lower()
+        if (manifest_csha and local_csha and local_csha == manifest_csha) or (
+            manifest_sha and local_sha and local_sha == manifest_sha
+        ):
+            _write_sidecar(last_sync_path, str(int(time.time())))
+            _log("### Metadata DB already up to date (manifest SHA match)")
+            return True
+
     try:
         headers = {}
         if os.path.exists(dest_path) and os.path.exists(etag_path):
-            try:
-                with open(etag_path, 'r', encoding='utf-8') as ef:
-                    saved_etag = ef.read().strip()
-                if saved_etag:
-                    headers['If-None-Match'] = saved_etag
-            except OSError:
-                pass
+            saved_etag = _read_sidecar(etag_path)
+            if saved_etag:
+                headers['If-None-Match'] = saved_etag
         status_code, resp_headers, actual_sha, written, _first16 = _download_payload_to_file(
             target_url, tmp_path, headers=headers, timeout=45
         )
         if status_code == 304:
+            if manifest_sha:
+                _write_sidecar(sha_path, manifest_sha)
+            if manifest_csha:
+                _write_sidecar(csha_path, manifest_csha)
+            _write_sidecar(last_sync_path, str(int(time.time())))
             return True
         if status_code == 200 and written > 0:
             if manifest_sha and actual_sha != str(manifest_sha).strip().lower():
@@ -473,11 +542,11 @@ def update_metadata_db(url=None, expected_sha256=None):
             _close_db(dest_path)
             new_etag = _header_ci(resp_headers, 'ETag')
             if new_etag:
-                try:
-                    with open(etag_path, 'w', encoding='utf-8') as ef:
-                        ef.write(str(new_etag).strip())
-                except OSError:
-                    pass
+                _write_sidecar(etag_path, new_etag)
+            _write_sidecar(sha_path, actual_sha)
+            if manifest_csha:
+                _write_sidecar(csha_path, manifest_csha)
+            _write_sidecar(last_sync_path, str(int(time.time())))
             _log("### Metadata DB updated successfully")
             return True
     except Exception as e:
@@ -499,6 +568,8 @@ def update_mappings_db(url=None, expected_sha256=None):
     dest_path = os.path.join(paths['data_path'], 'mappings.db')
     bak_path = f"{dest_path}.bak"
     tmp_path = f"{dest_path}.candidate.tmp"
+    sha_path = f"{dest_path}.sha256"
+    csha_path = f"{dest_path}.content_sha256"
     headers = {}
     saved_etag = _get_setting('mappings.etag')
     saved_mtime = _get_setting('mappings.last_modified')
@@ -511,6 +582,17 @@ def update_mappings_db(url=None, expected_sha256=None):
     manifest_sha = expected_sha256
     if using_default and manifest_sha is None:
         manifest_sha = _fetch_mappings_manifest_sha256()
+    manifest_csha = _get_cached_manifest_content_sha256('raw') if (using_default and expected_sha256 is None) else None
+
+    # Local manifest SHA / logical content_sha256 short-circuit (0 bytes downloaded, 0 flash writes)
+    if using_default and os.path.exists(dest_path):
+        local_sha = _read_sidecar(sha_path).lower()
+        local_csha = _read_sidecar(csha_path).lower()
+        if (manifest_csha and local_csha and local_csha == manifest_csha) or (
+            manifest_sha and local_sha and local_sha == manifest_sha
+        ):
+            _log("### Mappings already up to date (manifest SHA match)")
+            return True
 
     candidate_urls = [target_url]
     if using_default and MAPPINGS_FALLBACK_URL not in candidate_urls:
@@ -522,6 +604,10 @@ def update_mappings_db(url=None, expected_sha256=None):
                 fetch_url, tmp_path, headers=headers, timeout=30
             )
             if status_code == 304:
+                if manifest_sha:
+                    _write_sidecar(sha_path, manifest_sha)
+                if manifest_csha:
+                    _write_sidecar(csha_path, manifest_csha)
                 _log("### Mappings unchanged (304 Not Modified)")
                 return True
             if status_code == 200 and written > 0:
@@ -581,6 +667,9 @@ def update_mappings_db(url=None, expected_sha256=None):
                         _set_setting('mappings.etag', new_etag)
                     if new_mtime:
                         _set_setting('mappings.last_modified', new_mtime)
+                    _write_sidecar(sha_path, actual_sha)
+                    if manifest_csha:
+                        _write_sidecar(csha_path, manifest_csha)
                     _log("### Mappings updated successfully")
                     return True
                 _log("### Failed to save mappings atomically")
@@ -601,8 +690,8 @@ def update_mappings_db(url=None, expected_sha256=None):
     return False
 
 
-def _maybe_sync_daily_mappings(interval_s=86_400):
-    """Run daily ETag-checked mappings.db + anime_metadata.db sync while idle."""
+def _maybe_sync_daily_mappings(interval_s=86_400, metadata_interval_s=7 * 86_400):
+    """Run daily mappings.db sync and weekly anime_metadata.db sync (immediate on fresh install) while idle."""
     if _abort_requested() or _is_standby():
         return False
     try:
@@ -610,17 +699,28 @@ def _maybe_sync_daily_mappings(interval_s=86_400):
             return False
     except Exception:
         pass
+    now_ts = time.time()
     last_sync = _get_int('update.time.30')
-    if last_sync and time.time() <= last_sync + interval_s:
+    if last_sync and now_ts <= last_sync + interval_s:
         return False
     if not _MAPPINGS_SYNC_LOCK.acquire(blocking=False):
         return False
     try:
         ok_map = update_mappings_db()
-        ok_meta = update_metadata_db()
+        meta_path = _paths().get('metadata_db', '')
+        meta_due = True
+        if meta_path and os.path.exists(meta_path):
+            raw_last_meta = _read_sidecar(f"{meta_path}.last_sync")
+            try:
+                last_meta_ts = int(raw_last_meta) if raw_last_meta else 0
+            except ValueError:
+                last_meta_ts = 0
+            if last_meta_ts and now_ts <= last_meta_ts + metadata_interval_s:
+                meta_due = False
+        ok_meta = update_metadata_db() if meta_due else True
         if ok_map and ok_meta:
-            _set_int('update.time.30', int(time.time()))
-        return bool(ok_map or ok_meta)
+            _set_int('update.time.30', int(now_ts))
+        return bool(ok_map or (meta_due and ok_meta))
     finally:
         _MAPPINGS_SYNC_LOCK.release()
 
