@@ -3,7 +3,7 @@
 
 Startup order:
   1. Run self-contained pre-prune settings migration (ZERO plugin imports).
-  2. Wait up to 30s (1s abort-responsive ticks) until plugin.video.kanso (v6.7.0+)
+  2. Wait up to 180s (1s abort-responsive ticks) until plugin.video.kanso (v6.7.0+)
      is present on disk without an xbmc.service extension and with SERVICE_ADDON_ID in
      control.py (plain-text disk inspection BEFORE touching sys.path / sys.modules).
   3. Run startup maintenance, start MultipageWorker, and enter standby-aware poll loop
@@ -96,16 +96,28 @@ def _plugin_supports_service_addon(plugin_path):
         return False
 
 
-def _wait_for_compatible_plugin(monitor, max_wait_s=30.0):
+def _wait_for_compatible_plugin(monitor, max_wait_s=180.0):
     """Wait up to max_wait_s in 1.0s abort-responsive ticks for v6.7.0+ plugin registered in Kodi."""
     deadline = time.monotonic() + float(max_wait_s)
+    warned_slow = False
+    start_ts = time.monotonic()
     while not monitor.abortRequested():
         path = _locate_kanso_plugin_path(require_registered=True)
         if path and _plugin_supports_service_addon(path):
             if path not in sys.path:
                 sys.path.insert(0, path)
             return path
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if not warned_slow and (now - start_ts) >= 20.0:
+            warned_slow = True
+            try:
+                xbmc.log(
+                    f'KANSO SERVICE (0): Waiting for {PLUGIN_ADDON_ID} registration (multi-addon upgrade in progress)...',
+                    xbmc.LOGINFO,
+                )
+            except Exception:
+                pass
+        if now >= deadline:
             return None
         if monitor.waitForAbort(1.0):
             return None
@@ -148,7 +160,7 @@ def _import_plugin_modules(monitor, max_wait_s=15.0):
     return None
 
 
-def run_service_loop(monitor=None, max_wait_s=30.0):
+def run_service_loop(monitor=None, max_wait_s=180.0):
     """Main xbmc.service execution entrypoint (testable without __main__ side effects)."""
     mon = monitor or xbmc.Monitor()
 
@@ -179,7 +191,7 @@ def run_service_loop(monitor=None, max_wait_s=30.0):
     migration.migrate_subtitle_settings()
     migration.migrate_scraper_settings()
 
-    imported = _import_plugin_modules(mon, max_wait_s=min(15.0, float(max_wait_s)))
+    imported = _import_plugin_modules(mon, max_wait_s=min(30.0, float(max_wait_s)))
     if not imported:
         if monitor is None:
             try:
@@ -248,6 +260,10 @@ def run_service_loop(monitor=None, max_wait_s=30.0):
         'in_standby': False,
         'plugin_version': daemon._read_plugin_addon_version(),
     }
+    control.log(
+        f"Service: Ready (plugin.video.kanso v{standby_state['plugin_version'] or 'unknown'})",
+        'info',
+    )
     last_maintenance_ts = time.monotonic()
     was_settings_open = False
 
