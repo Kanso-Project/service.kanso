@@ -495,7 +495,7 @@ def update_metadata_db(url=None, expected_sha256=None):
             manifest_sha and local_sha and local_sha == manifest_sha
         ):
             _write_sidecar(last_sync_path, str(int(time.time())))
-            _log("### Metadata DB already up to date (manifest SHA match)")
+            _log("### Metadata DB already up to date (manifest SHA match)", 'info')
             return True
 
     try:
@@ -513,6 +513,7 @@ def update_metadata_db(url=None, expected_sha256=None):
             if manifest_csha:
                 _write_sidecar(csha_path, manifest_csha)
             _write_sidecar(last_sync_path, str(int(time.time())))
+            _log("### Metadata DB unchanged (304 Not Modified)", 'info')
             return True
         if status_code == 200 and written > 0:
             if manifest_sha and actual_sha != str(manifest_sha).strip().lower():
@@ -547,7 +548,7 @@ def update_metadata_db(url=None, expected_sha256=None):
             if manifest_csha:
                 _write_sidecar(csha_path, manifest_csha)
             _write_sidecar(last_sync_path, str(int(time.time())))
-            _log("### Metadata DB updated successfully")
+            _log(f"### Metadata DB updated successfully ({written // 1024} KB)", 'info')
             return True
     except Exception as e:
         _log(f"### Failed to update Metadata DB: {e}", 'warning')
@@ -591,7 +592,7 @@ def update_mappings_db(url=None, expected_sha256=None):
         if (manifest_csha and local_csha and local_csha == manifest_csha) or (
             manifest_sha and local_sha and local_sha == manifest_sha
         ):
-            _log("### Mappings already up to date (manifest SHA match)")
+            _log("### Mappings already up to date (manifest SHA match)", 'info')
             return True
 
     candidate_urls = [target_url]
@@ -608,7 +609,7 @@ def update_mappings_db(url=None, expected_sha256=None):
                     _write_sidecar(sha_path, manifest_sha)
                 if manifest_csha:
                     _write_sidecar(csha_path, manifest_csha)
-                _log("### Mappings unchanged (304 Not Modified)")
+                _log("### Mappings unchanged (304 Not Modified)", 'info')
                 return True
             if status_code == 200 and written > 0:
                 sha_header = (
@@ -670,7 +671,7 @@ def update_mappings_db(url=None, expected_sha256=None):
                     _write_sidecar(sha_path, actual_sha)
                     if manifest_csha:
                         _write_sidecar(csha_path, manifest_csha)
-                    _log("### Mappings updated successfully")
+                    _log(f"### Mappings updated successfully ({written // 1024} KB)", 'info')
                     return True
                 _log("### Failed to save mappings atomically")
                 if os.path.exists(bak_path) and not os.path.exists(dest_path):

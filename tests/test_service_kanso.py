@@ -279,5 +279,89 @@ class TestServiceKanso(unittest.TestCase):
                 self.assertTrue(sync._maybe_sync_daily_mappings())
                 self.assertEqual(len(meta_calls), 1)
 
+    def test_hot_update_readiness_wait_outlasts_multi_addon_upgrade_and_sync_logs_info(self):
+        """Regression for 10.13.0.16 18:03: service.kanso waits >30s for plugin upgrade & logs DB sync at info."""
+        import hashlib
+        import importlib.util
+        import inspect
+        import lzma
+        import tempfile
+        from unittest.mock import patch
+
+        spec = importlib.util.spec_from_file_location(
+            'service_kanso_entry_test',
+            os.path.join(REPO_ROOT, 'service.py'),
+        )
+        svc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(svc)
+
+        self.assertGreaterEqual(inspect.signature(svc._wait_for_compatible_plugin).parameters['max_wait_s'].default, 120.0)
+        self.assertGreaterEqual(inspect.signature(svc.run_service_loop).parameters['max_wait_s'].default, 120.0)
+
+        clock = {'t': 100.0}
+        mon = MagicMock()
+        mon.abortRequested.return_value = False
+
+        def fake_wait(secs):
+            clock['t'] += secs
+            return False
+
+        mon.waitForAbort.side_effect = fake_wait
+
+        # Plugin becomes registered at t=145s (45s after service start, past old 30s timeout)
+        import sys
+        try:
+            with patch.object(svc.time, 'monotonic', side_effect=lambda: clock['t']), \
+                 patch.object(svc, '_locate_kanso_plugin_path', side_effect=lambda require_registered=False: '/fake/plugin' if clock['t'] >= 145.0 else None), \
+                 patch.object(svc, '_plugin_supports_service_addon', return_value=True):
+                found = svc._wait_for_compatible_plugin(mon)
+        finally:
+            while '/fake/plugin' in sys.path:
+                sys.path.remove('/fake/plugin')
+        self.assertEqual(found, '/fake/plugin')
+        self.assertGreaterEqual(clock['t'], 145.0)
+
+        # Verify DB sync milestone logs emit at 'info' level
+        with tempfile.TemporaryDirectory() as td:
+            src_map = os.path.join(td, 'src_map.db')
+            cm = sqlite3.connect(src_map)
+            cm.execute('CREATE TABLE anime (mal_id INTEGER PRIMARY KEY)')
+            cm.execute('INSERT INTO anime VALUES (1)')
+            cm.commit()
+            cm.close()
+            with open(src_map, 'rb') as f:
+                map_raw = f.read()
+            map_xz = lzma.compress(map_raw)
+            map_sha = hashlib.sha256(map_raw).hexdigest()
+
+            fake_paths = {
+                'data_path': td,
+                'mapping_db': os.path.join(td, 'mappings.db'),
+                'metadata_db': os.path.join(td, 'anime_metadata.db'),
+                'maldub_file': os.path.join(td, 'mal_dub.json'),
+            }
+            manifest_payload = {'files': {'raw': {'sha256': map_sha, 'content_sha256': 'c' * 64}}}
+            logged = []
+
+            def _fake_http(url, **kw):
+                if url.endswith('manifest.json'):
+                    r = MagicMock(status_code=200, headers={})
+                    r.json.return_value = manifest_payload
+                    return r
+                return MagicMock(status_code=200, content=map_xz, headers={'ETag': '"m2"'})
+
+            sync._LAST_MANIFEST['data'] = None
+            with patch.object(sync, '_paths', return_value=fake_paths), \
+                 patch.object(sync, '_get_setting', return_value=''), \
+                 patch.object(sync, '_set_setting'), \
+                 patch.dict(sync._hooks, {'http_get_fn': _fake_http, 'log_fn': lambda msg, level='debug': logged.append((level, msg))}):
+                self.assertTrue(sync.update_mappings_db())
+                self.assertTrue(sync.update_mappings_db())
+
+            info_msgs = [m for lvl, m in logged if lvl == 'info']
+            self.assertTrue(any('Mappings updated successfully' in m for m in info_msgs), info_msgs)
+            self.assertTrue(any('Mappings already up to date (manifest SHA match)' in m for m in info_msgs), info_msgs)
+
+
 
 

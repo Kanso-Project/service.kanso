@@ -1,3 +1,8 @@
+Changelog v1.1.5.omega.1 (2026-12-13):
+- Hot-Update Wait & Sync Logs:
+  - Extend startup plugin readiness wait from 30s to 180s across multi-addon upgrades
+  - Log service startup readiness and DB sync/manifest SHA outcomes at info level
+
 Changelog v1.1.4.omega.1 (2026-12-13):
 - Smart DB Sync & v2.9 Support:
   - Short-circuit mappings.db and anime_metadata.db downloads via manifest SHA-256
