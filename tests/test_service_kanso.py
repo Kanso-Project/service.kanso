@@ -71,7 +71,7 @@ class TestServiceKanso(unittest.TestCase):
         mock_settings.setString.assert_not_called()
 
     def test_connectivity_gate_ttl_anchored_after_slow_probe(self):
-        """Regression for 10.13.0.16: 16s DNS timeout inside probe() must not expire dns_gate 2ms after tripping."""
+        """Regression for <device-ip>: 16s DNS timeout inside probe() must not expire dns_gate 2ms after tripping."""
         import socket
         from unittest.mock import patch
         from kanso_service import connectivity
@@ -280,7 +280,7 @@ class TestServiceKanso(unittest.TestCase):
                 self.assertEqual(len(meta_calls), 1)
 
     def test_hot_update_readiness_wait_outlasts_multi_addon_upgrade_and_sync_logs_info(self):
-        """Regression for 10.13.0.16 18:03: service.kanso waits >30s for plugin upgrade & logs DB sync at info."""
+        """Regression for <device-ip> 18:03: service.kanso waits >30s for plugin upgrade & logs DB sync at info."""
         import hashlib
         import importlib.util
         import inspect
@@ -361,6 +361,39 @@ class TestServiceKanso(unittest.TestCase):
             info_msgs = [m for lvl, m in logged if lvl == 'info']
             self.assertTrue(any('Mappings updated successfully' in m for m in info_msgs), info_msgs)
             self.assertTrue(any('Mappings already up to date (manifest SHA match)' in m for m in info_msgs), info_msgs)
+
+    def test_low_memory_readonly_sqlite_caps_cache_shrink_and_watchdog_interval(self):
+        """C-55/C-59: RO low-memory connections cap cache_size to 2 MiB, shrink_thread_connections works, and 60s watchdog is wired."""
+        import importlib.util
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = os.path.join(td, 'mappings.db')
+            c = sqlite3.connect(db_path)
+            c.execute('CREATE TABLE anime (mal_id INTEGER PRIMARY KEY)')
+            c.execute('INSERT INTO anime VALUES (1)')
+            c.commit()
+            c.close()
+
+            conn = sqlite_pool.open_sqlite_connection(db_path, is_readonly=True, low_memory=True)
+            try:
+                cache_sz = conn.execute('PRAGMA cache_size').fetchone()['cache_size']
+                mmap_sz = conn.execute('PRAGMA mmap_size').fetchone()['mmap_size']
+                self.assertEqual(cache_sz, -2048)
+                self.assertEqual(mmap_sz, 0)
+
+                conns = sqlite_pool.get_thread_conns()
+                conns[(os.path.abspath(db_path), True)] = (conn, None)
+                self.assertEqual(sqlite_pool.shrink_thread_connections(), 1)
+            finally:
+                sqlite_pool.close_thread_connections(db_path)
+            # Empty thread pool returns 0 cleanly
+            self.assertEqual(sqlite_pool.shrink_thread_connections(), 0)
+
+        spec = importlib.util.spec_from_file_location('service_kanso_wd_test', os.path.join(REPO_ROOT, 'service.py'))
+        svc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(svc)
+        self.assertEqual(svc._MEMORY_WATCHDOG_INTERVAL_S, 60.0)
 
 
 

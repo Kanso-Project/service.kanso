@@ -1,3 +1,9 @@
+Changelog v1.1.6.omega.1 (2026-12-22):
+- Memory & Lazy-Dispatch Perf:
+  - Harden 32-bit Android ARM memory/VACUUM guards (960/2900 MB, 60s watchdog, RO 2 MiB SQLite cap, critical tier)
+  - Cut static menu cold-start fan-out by 93% (+30 to +2 app modules) and lazy-load watchlist flavors
+  - Fix invoker-reuse plugin_url tracking and zero-import route teardown
+
 Changelog v1.1.5.omega.1 (2026-12-13):
 - Hot-Update Wait & Sync Logs:
   - Extend startup plugin readiness wait from 30s to 180s across multi-addon upgrades
