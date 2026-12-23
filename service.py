@@ -24,6 +24,7 @@ import xbmcvfs
 
 PLUGIN_ADDON_ID = 'plugin.video.kanso'
 SERVICE_ADDON_ID = 'service.kanso'
+_MEMORY_WATCHDOG_INTERVAL_S = 60.0
 _SERVICE_LIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'resources', 'lib')
 if _SERVICE_LIB_DIR not in sys.path:
     sys.path.insert(0, _SERVICE_LIB_DIR)
@@ -265,6 +266,7 @@ def run_service_loop(monitor=None, max_wait_s=180.0):
         'info',
     )
     last_maintenance_ts = time.monotonic()
+    last_mem_watchdog_ts = last_maintenance_ts
     was_settings_open = False
 
     try:
@@ -289,7 +291,17 @@ def run_service_loop(monitor=None, max_wait_s=180.0):
             now_mono = time.monotonic()
             if (now_mono - last_maintenance_ts) >= 900.0:
                 last_maintenance_ts = now_mono
+                last_mem_watchdog_ts = now_mono
                 daemon._run_periodic_maintenance_tick(multipage_worker, standby_state)
+            elif not in_standby and (now_mono - last_mem_watchdog_ts) >= _MEMORY_WATCHDOG_INTERVAL_S:
+                last_mem_watchdog_ts = now_mono
+                try:
+                    control.enforce_memory_watermark(
+                        context='service_watchdog',
+                        multipage_worker=multipage_worker,
+                    )
+                except Exception as e:
+                    control.log(f"Service memory watchdog notice: {e}", 'debug')
 
             poll_s = 60.0 if in_standby else (1.0 if settings_open else 5.0)
             if svc_monitor.waitForAbort(poll_s):
