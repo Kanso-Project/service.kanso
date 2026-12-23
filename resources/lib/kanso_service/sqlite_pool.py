@@ -104,6 +104,24 @@ def _pop_path_entries(conns, target):
             yield entry[0]
 
 
+def shrink_thread_connections(log_fn=None):
+    """Execute PRAGMA shrink_memory on open thread-local SQLite connections to free page cache RAM."""
+    conns = getattr(_thread_local, 'conns', None)
+    if not conns:
+        return 0
+    with _conns_lock:
+        snapshot = [conn for _, (conn, _) in list(conns.items())]
+    shrunk = 0
+    for conn in snapshot:
+        try:
+            conn.execute("PRAGMA shrink_memory")
+            shrunk += 1
+        except (dbapi2.Error, OSError) as e:
+            if log_fn:
+                log_fn(f"sqlite shrink_memory notice: {e}", 'debug')
+    return shrunk
+
+
 def close_thread_connections(path=None, log_fn=None):
     """Close cached SQLite connections for the current thread and prune dead worker threads."""
     tid = threading.get_ident()
@@ -242,6 +260,7 @@ def open_sqlite_connection(
     elif low_memory:
         try:
             conn.execute("PRAGMA mmap_size = 0")
+            conn.execute("PRAGMA cache_size = -2048")
         except dbapi2.DatabaseError:
             pass
     return conn

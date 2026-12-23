@@ -1,6 +1,6 @@
 # `service.kanso` Agent Rules (`AGENTS.md`)
 
-> **Master Rules:** Follow [`../development.kanso/AGENTS.md`](../development.kanso/AGENTS.md) ([GitHub](https://github.com/Kanso-Project/development.kanso/blob/main/AGENTS.md)). Place optional machine-local notes in gitignored `AGENTS.local.md`.
+> **Master Rules:** Follow `development.kanso/AGENTS.md` ([GitHub](https://github.com/Kanso-Project/development.kanso/blob/main/AGENTS.md)). Place optional machine-local notes in gitignored `AGENTS.local.md`.
 
 ## 1. Standalone Verification & Test Commands
 
@@ -26,7 +26,7 @@ kodi-addon-checker . --branch omega --skip-dependency-checks  # optional if inst
 
 ## 4. Key Entrypoints & Leaf Modules
 
-- `service.py`: Startup readiness wait (180s across multi-addon hot-updates), pre-prune settings migration, standby-aware daemon loop, clean `< 2s` SWIG teardown + `gc.collect()`.
+- `service.py`: Startup readiness wait (180s across multi-addon hot-updates), pre-prune settings migration, standby-aware daemon loop with 60s active 32-bit memory watchdog (`C-55`/`C-59`) + 900s maintenance tick, clean `< 2s` SWIG teardown + `gc.collect()`.
 - `resources/lib/kanso_service/`: `daemon.py` + **10 AST-enforced zero-plugin leaf modules**: `migration.py`, `metrics.py`, `safe_json.py`, `connectivity.py`, `circuit_breaker.py`, `sqlite_pool.py`, `vfs.py`, `settings_proxy.py`, `http_client.py`, `sync.py`.
 - `resources/settings.xml`: 62 service settings across 3 categories.
 
@@ -34,7 +34,7 @@ kodi-addon-checker . --branch omega --skip-dependency-checks  # optional if inst
 
 - **Leaf Module Isolation:** **Don't** import `plugin.video.kanso` or third-party modules inside the 10 `kanso_service` leaves. **Do** keep AST isolation tests green on every edit.
 - **Slim `v2.9` DB Sync (`sync.py`):** **Don't** re-download unchanged databases or swap unverified files. **Do** short-circuit via `manifest.json` `content_sha256`/`.etag` (daily `mappings.db`, weekly `anime_metadata.db`), verify SHA-256 + `PRAGMA quick_check(1)`, and retain `.bak` rollback.
-- **SQLite & Abort Hygiene:** **Don't** create `*.db.lock` files or sleep `> 500ms`. **Do** use `threading.RLock()`, RO URI pools with refcounted deferred close, and `waitForAbort()`.
+- **SQLite & Abort Hygiene:** **Don't** create `*.db.lock` files or sleep `> 500ms`. **Do** use `threading.RLock()`, RO URI pools with refcounted deferred close, `PRAGMA mmap_size = 0` + `PRAGMA cache_size = -2048` on low-memory RO pools + `shrink_thread_connections()`, and `waitForAbort()`.
 - **Git Signing:** Pass `--no-gpg-sign` on `git commit` and `--no-sign` on `git tag` in automated environments without GPG access.
 
 See [README.md](README.md) and [docs/README.md](docs/README.md) for module overview.
